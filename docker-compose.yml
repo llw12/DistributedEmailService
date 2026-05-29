@@ -13,10 +13,10 @@ services:
     command: sh -c "npm install && npm start"
     ports:
       - "3000:3000"
+    env_file:
+      - .env
     environment:
-      PORT: 3000
       REDIS_URL: redis://redis:6379
-      MAIL_FROM: no-reply@example.com
     volumes:
       - .:/app
     depends_on:
@@ -26,10 +26,10 @@ services:
     image: node:22-alpine
     working_dir: /app
     command: sh -c "npm install && npm run worker"
+    env_file:
+      - .env
     environment:
       REDIS_URL: redis://redis:6379
-      MAIL_FROM: no-reply@example.com
-      WORKER_IDLE_CLAIM_MS: 30000
     volumes:
       - .:/app
     depends_on:

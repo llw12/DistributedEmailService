@@ -1,0 +1,326 @@
+openapi: 3.0.0
+info:
+  title: Distributed Email Service Product API
+  version: 1.0.0
+  description: 根据 src/api/server.js 生成的 OpenAPI 文档，包含健康检查、商品入库并创建邮件通知任务、按 SKU 查询商品接口。
+servers:
+  - url: http://localhost:3000
+    description: 本地开发环境
+tags:
+  - name: Health
+    description: 服务健康检查
+  - name: Products
+    description: 商品库存和入库通知接口
+paths:
+  /health:
+    get:
+      tags:
+        - Health
+      summary: 健康检查
+      description: 检查 API 服务和 Redis 是否可用。接口会执行 Redis PING，成功时返回 status 和 redis 均为 ok。
+      operationId: healthCheck
+      responses:
+        "200":
+          description: 服务正常
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/HealthResponse"
+              examples:
+                success:
+                  summary: 健康检查成功
+                  value:
+                    status: ok
+                    redis: ok
+        "500":
+          description: 服务异常
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/InternalServerErrorResponse"
+              examples:
+                error:
+                  summary: 内部服务器错误
+                  value:
+                    error: Internal server error
+
+  /products/stock-in:
+    post:
+      tags:
+        - Products
+      summary: 商品入库并创建邮件通知任务
+      description: 增加指定 SKU 商品库存，并将商品入库通知邮件任务写入 Redis Stream 队列。请求体由 Zod 校验：sku 和 name 不能为空字符串，quantity 必须是正整数，notifyEmails 至少包含一个合法邮箱。
+      operationId: stockInProduct
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/StockInRequest"
+            examples:
+              stockIn:
+                summary: 商品入库示例
+                value:
+                  sku: SKU-001
+                  name: Mechanical Keyboard
+                  quantity: 10
+                  notifyEmails:
+                    - admin@example.com
+                    - manager@example.com
+      responses:
+        "202":
+          description: 入库成功，邮件通知任务已入队
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/StockInResponse"
+              examples:
+                success:
+                  summary: 入库成功
+                  value:
+                    product:
+                      sku: SKU-001
+                      name: Mechanical Keyboard
+                      quantity: 20
+                      addedQuantity: 10
+                      updatedAt: "2026-05-29T10:00:00.000Z"
+                    notification:
+                      streamId: "1716961234567-0"
+                      messageId: "018f2d5b-0000-7000-8000-000000000000"
+                      recipients:
+                        - admin@example.com
+                        - manager@example.com
+        "400":
+          description: 请求体校验失败
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ValidationErrorResponse"
+              examples:
+                invalidBody:
+                  summary: 请求体不合法
+                  value:
+                    error: Invalid request body
+                    details:
+                      - code: invalid_type
+                        expected: number
+                        received: string
+                        path:
+                          - quantity
+                        message: Expected number, received string
+        "500":
+          description: 内部服务器错误
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/InternalServerErrorResponse"
+              examples:
+                error:
+                  summary: 内部服务器错误
+                  value:
+                    error: Internal server error
+
+  /products/{sku}:
+    get:
+      tags:
+        - Products
+      summary: 根据 SKU 查询商品
+      description: 根据路径参数 sku 查询 Redis 中保存的商品信息。若商品不存在，返回 404。
+      operationId: getProductBySku
+      parameters:
+        - name: sku
+          in: path
+          required: true
+          description: 商品 SKU。
+          schema:
+            type: string
+            minLength: 1
+            example: SKU-001
+      responses:
+        "200":
+          description: 查询成功
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Product"
+              examples:
+                success:
+                  summary: 商品信息
+                  value:
+                    sku: SKU-001
+                    name: Mechanical Keyboard
+                    quantity: 20
+                    updatedAt: "2026-05-29T10:00:00.000Z"
+        "404":
+          description: 商品不存在
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ProductNotFoundResponse"
+              examples:
+                notFound:
+                  summary: 商品不存在
+                  value:
+                    error: Product not found
+        "500":
+          description: 内部服务器错误
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/InternalServerErrorResponse"
+              examples:
+                error:
+                  summary: 内部服务器错误
+                  value:
+                    error: Internal server error
+
+components:
+  schemas:
+    HealthResponse:
+      type: object
+      required:
+        - status
+        - redis
+      properties:
+        status:
+          type: string
+          example: ok
+        redis:
+          type: string
+          example: ok
+
+    StockInRequest:
+      type: object
+      required:
+        - sku
+        - name
+        - quantity
+        - notifyEmails
+      properties:
+        sku:
+          type: string
+          minLength: 1
+          description: 商品 SKU，后端会 trim 并要求不能为空。
+          example: SKU-001
+        name:
+          type: string
+          minLength: 1
+          description: 商品名称，后端会 trim 并要求不能为空。
+          example: Mechanical Keyboard
+        quantity:
+          type: integer
+          minimum: 1
+          description: 本次入库数量，必须是正整数。
+          example: 10
+        notifyEmails:
+          type: array
+          minItems: 1
+          description: 需要通知的邮箱列表，至少包含一个合法邮箱。
+          items:
+            type: string
+            format: email
+            example: admin@example.com
+
+    Product:
+      type: object
+      required:
+        - sku
+        - name
+        - quantity
+        - updatedAt
+      properties:
+        sku:
+          type: string
+          example: SKU-001
+        name:
+          type: string
+          example: Mechanical Keyboard
+        quantity:
+          type: integer
+          description: 当前库存数量。
+          example: 20
+        updatedAt:
+          type: string
+          format: date-time
+          example: "2026-05-29T10:00:00.000Z"
+
+    StockInProduct:
+      allOf:
+        - $ref: "#/components/schemas/Product"
+        - type: object
+          required:
+            - addedQuantity
+          properties:
+            addedQuantity:
+              type: integer
+              description: 本次新增入库数量。
+              example: 10
+
+    Notification:
+      type: object
+      required:
+        - streamId
+        - messageId
+        - recipients
+      properties:
+        streamId:
+          type: string
+          description: Redis Stream 消息 ID。
+          example: "1716961234567-0"
+        messageId:
+          type: string
+          description: 邮件任务消息 ID。
+          example: "018f2d5b-0000-7000-8000-000000000000"
+        recipients:
+          type: array
+          description: 邮件通知收件人列表。
+          items:
+            type: string
+            format: email
+          example:
+            - admin@example.com
+
+    StockInResponse:
+      type: object
+      required:
+        - product
+        - notification
+      properties:
+        product:
+          $ref: "#/components/schemas/StockInProduct"
+        notification:
+          $ref: "#/components/schemas/Notification"
+
+    ProductNotFoundResponse:
+      type: object
+      required:
+        - error
+      properties:
+        error:
+          type: string
+          example: Product not found
+
+    ValidationErrorResponse:
+      type: object
+      required:
+        - error
+        - details
+      properties:
+        error:
+          type: string
+          example: Invalid request body
+        details:
+          type: array
+          description: Zod 校验错误详情。
+          items:
+            type: object
+            additionalProperties: true
+
+    InternalServerErrorResponse:
+      type: object
+      required:
+        - error
+      properties:
+        error:
+          type: string
+          example: Internal server error
