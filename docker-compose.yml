@@ -1,0 +1,41 @@
+services:
+  redis:
+    image: redis:7-alpine
+    ports:
+      - "6379:6379"
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes:
+      - redis-data:/data
+
+  api:
+    image: node:22-alpine
+    working_dir: /app
+    command: sh -c "npm install && npm start"
+    ports:
+      - "3000:3000"
+    environment:
+      PORT: 3000
+      REDIS_URL: redis://redis:6379
+      MAIL_FROM: no-reply@example.com
+    volumes:
+      - .:/app
+    depends_on:
+      - redis
+
+  worker:
+    image: node:22-alpine
+    working_dir: /app
+    command: sh -c "npm install && npm run worker"
+    environment:
+      REDIS_URL: redis://redis:6379
+      MAIL_FROM: no-reply@example.com
+      WORKER_IDLE_CLAIM_MS: 30000
+    volumes:
+      - .:/app
+    depends_on:
+      - redis
+    deploy:
+      replicas: 2
+
+volumes:
+  redis-data:

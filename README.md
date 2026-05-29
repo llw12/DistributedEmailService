@@ -1,0 +1,86 @@
+# Distributed Email Notification Service
+
+基于 Redis Streams 的分布式邮件消息通知服务。商品入库后，API 会把邮件通知事件写入 Redis Stream；多个 Worker 实例使用同一个 consumer group 并发消费，Redis 会把消息分配给不同机器上的消费者，从而支持多机部署和一定程度的高可用。
+
+## 架构
+
+```mermaid
+flowchart LR
+  Client[Client] --> API[Product API]
+  API --> Store[(Redis product data)]
+  API --> Stream[[Redis Stream: mail:notifications]]
+  Stream --> W1[Email Worker A]
+  Stream --> W2[Email Worker B]
+  W1 --> SMTP[SMTP or JSON transport]
+  W2 --> SMTP
+  W1 --> DLQ[[Dead Letter Stream]]
+  W2 --> DLQ
+```
+
+## 快速启动
+
+1. 复制环境变量：
+
+```bash
+cp .env.example .env
+```
+
+2. 启动 Redis、API 和 Worker：
+
+```bash
+docker compose up --build
+```
+
+如需模拟多机 Worker：
+
+```bash
+docker compose up --scale worker=3
+```
+
+3. 创建商品入库并发送邮件通知：
+
+```bash
+curl -X POST http://localhost:3000/products/stock-in \
+  -H "Content-Type: application/json" \
+  -d "{\"sku\":\"SKU-001\",\"name\":\"Mechanical Keyboard\",\"quantity\":30,\"notifyEmails\":[\"ops@example.com\"]}"
+```
+
+4. 查看健康状态：
+
+```bash
+curl http://localhost:3000/health
+```
+
+默认没有配置 SMTP 时，Worker 使用 Nodemailer JSON transport，把邮件内容打印到日志，便于本地验证。
+
+## 高可用设计点
+
+- **消息持久化**：Redis Stream 保存邮件事件，Redis 开启 AOF。
+- **分布式消费**：多个 Worker 共享 `MAIL_GROUP` consumer group，同一条消息只会分配给一个消费者。
+- **失败重试**：发送失败时增加 retry 次数，未超过 `MAX_RETRY` 会重新入队。
+- **死信队列**：超过重试上限的消息写入 `mail:notifications:dead-letter`。
+- **幂等保护**：每条邮件任务使用 `messageId`，Worker 通过 Redis `SET NX` 防止重复发送。
+- **Pending 回收**：Worker 会认领长时间未确认的 pending 消息，处理宕机消费者遗留任务。
+
+## 主要接口
+
+### POST `/products/stock-in`
+
+商品入库并发布邮件通知。
+
+```json
+{
+  "sku": "SKU-001",
+  "name": "Mechanical Keyboard",
+  "quantity": 30,
+  "notifyEmails": ["ops@example.com"]
+}
+```
+
+### GET `/products/:sku`
+
+查询商品库存。
+
+### GET `/health`
+
+检查 API 与 Redis 状态。
