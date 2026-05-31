@@ -84,3 +84,42 @@ curl http://localhost:3000/health
 ### GET `/health`
 
 检查 API 与 Redis 状态。
+
+## Worker 压力测试
+
+项目提供了 `scripts/loadTestWorkers.js`，用于测试不同 Worker 数量下的 Redis Stream 消费能力。脚本会为每组 Worker 创建独立的测试 Stream 和 consumer group，先批量写入邮件任务，再启动指定数量的 Worker 消费，最后输出吞吐量并生成 JSON 报告。
+
+先确保 Redis 已启动：
+
+```bash
+docker compose up -d redis
+```
+
+运行默认压测，分别测试 1、2、4 个 Worker：
+
+```bash
+npm run load:test
+```
+
+自定义消息量和 Worker 数量：
+
+```bash
+npm run load:test -- --messages 5000 --workers 1,2,4,8 --batch-size 100
+```
+
+模拟每封邮件发送耗时，例如每封 20ms：
+
+```bash
+npm run load:test -- --messages 2000 --workers 1,2,4 --mail-delay-ms 20
+```
+
+常用参数：
+
+- `--messages <n>`：每组场景投递的邮件消息数，默认 `1000`。
+- `--workers <list>`：要测试的 Worker 数量列表，默认 `1,2,4`。
+- `--batch-size <n>`：Worker 每次从 Redis 拉取的批大小，默认 `50`。
+- `--mail-delay-ms <n>`：模拟邮件发送耗时，默认 `0`，用于测试真实发送延迟下的扩展能力。
+- `--json`：额外打印完整 JSON 结果。
+- `--no-report`：不写入 `reports/*.json`。
+
+输出中的 `consumeRatePerSecond` 表示 Worker 端实际消费处理速度，适合比较不同 Worker 数量下的处理能力。

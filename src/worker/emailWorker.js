@@ -9,20 +9,32 @@ class EmailWorker {
     mailQueue = new MailQueue(redis),
     mailer = new Mailer(),
     groupName = config.mailGroup,
-    consumerName = config.workerName
+    consumerName = config.workerName,
+    batchSize = config.workerBatchSize,
+    blockMs = config.workerBlockMs,
+    idleClaimMs = config.workerIdleClaimMs,
+    maxRetry = config.maxRetry,
+    logger = console,
+    onProcessed = null
   } = {}) {
     this.redis = redis;
     this.mailQueue = mailQueue;
     this.mailer = mailer;
     this.groupName = groupName;
     this.consumerName = consumerName;
+    this.batchSize = batchSize;
+    this.blockMs = blockMs;
+    this.idleClaimMs = idleClaimMs;
+    this.maxRetry = maxRetry;
+    this.logger = logger;
+    this.onProcessed = onProcessed;
     this.running = false;
   }
 
   async start() {
     await this.mailQueue.ensureConsumerGroup(this.groupName);
     this.running = true;
-    console.log(`Email worker ${this.consumerName} started`);
+    this.logger.log(`Email worker ${this.consumerName} started`);
 
     while (this.running) {
       await this.claimStaleMessages();
@@ -44,9 +56,9 @@ class EmailWorker {
       this.groupName,
       this.consumerName,
       "COUNT",
-      config.workerBatchSize,
+      this.batchSize,
       "BLOCK",
-      config.workerBlockMs,
+      this.blockMs,
       "STREAMS",
       this.mailQueue.stream,
       ">"
@@ -62,10 +74,10 @@ class EmailWorker {
         this.mailQueue.stream,
         this.groupName,
         this.consumerName,
-        config.workerIdleClaimMs,
+        this.idleClaimMs,
         "0-0",
         "COUNT",
-        config.workerBatchSize
+        this.batchSize
       );
     } catch (error) {
       if (String(error.message).includes("unknown command")) {
@@ -86,7 +98,7 @@ class EmailWorker {
 
     if (!lock) {
       await this.redis.xack(this.mailQueue.stream, this.groupName, streamId);
-      console.log(`Skipped duplicate message ${message.messageId}`);
+      this.logger.log(`Skipped duplicate message ${message.messageId}`);
       return;
     }
 
@@ -100,7 +112,10 @@ class EmailWorker {
 
       await this.redis.set(idempotencyKey, "sent", "EX", 60 * 60 * 24 * 7);
       await this.redis.xack(this.mailQueue.stream, this.groupName, streamId);
-      console.log(`Sent mail ${message.messageId}`, result.messageId || result.message);
+      if (this.onProcessed) {
+        this.onProcessed({ streamId, message });
+      }
+      // this.logger.log(`Sent mail ${message.messageId}`, result.messageId || result.message);
     } catch (error) {
       await this.handleFailure(streamId, message, error);
     }
@@ -110,10 +125,10 @@ class EmailWorker {
     const retry = Number(message.retry || 0) + 1;
     await this.redis.del(`mail:sent:${message.messageId}`);
 
-    if (retry > config.maxRetry) {
+    if (retry > this.maxRetry) {
       await this.mailQueue.moveToDeadLetter(streamId, message, error.message);
       await this.redis.xack(this.mailQueue.stream, this.groupName, streamId);
-      console.error(`Moved message ${message.messageId} to dead letter`, error);
+      this.logger.error(`Moved message ${message.messageId} to dead letter`, error);
       return;
     }
 
@@ -138,7 +153,7 @@ class EmailWorker {
       error.message
     );
     await this.redis.xack(this.mailQueue.stream, this.groupName, streamId);
-    console.error(`Retrying message ${message.messageId}, attempt ${retry}`, error);
+    this.logger.error(`Retrying message ${message.messageId}, attempt ${retry}`, error);
   }
 }
 

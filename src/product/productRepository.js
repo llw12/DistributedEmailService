@@ -4,27 +4,29 @@ class ProductRepository {
   }
 
   async stockIn(product) {
-    const key = this.productKey(product.sku);
-    const now = new Date().toISOString();
+  const key = this.productKey(product.sku);
+  const now = new Date().toISOString();
 
-    const currentQuantity = Number((await this.redis.hget(key, "quantity")) || 0);
-    const nextQuantity = currentQuantity + product.quantity;
+  const nextQuantity = await this.redis.hincrby(
+    key,
+    "quantity",
+    product.quantity
+  );
 
-    await this.redis.hset(key, {
-      sku: product.sku,
-      name: product.name,
-      quantity: String(nextQuantity),
-      updatedAt: now
-    });
+  await this.redis.hset(key, {
+    sku: product.sku,
+    name: product.name,
+    updatedAt: now
+  });
 
-    return {
-      sku: product.sku,
-      name: product.name,
-      quantity: nextQuantity,
-      addedQuantity: product.quantity,
-      updatedAt: now
-    };
-  }
+  return {
+    sku: product.sku,
+    name: product.name,
+    quantity: nextQuantity,
+    addedQuantity: product.quantity,
+    updatedAt: now
+  };
+}
 
   async findBySku(sku) {
     const data = await this.redis.hgetall(this.productKey(sku));

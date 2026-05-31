@@ -7,7 +7,8 @@
     "start": "node src/api/server.js",
     "worker": "node src/worker/emailWorker.js",
     "dev": "node src/index.js",
-    "demo": "node scripts/demo.js"
+    "demo": "node scripts/demo.js",
+    "load:test": "node scripts/loadTestWorkers.js"
   },
   "keywords": [
     "redis",
@@ -24,5 +25,7 @@
     "uuid": "^11.0.5",
     "zod": "^3.24.1"
   },
-  "devDependencies": {}
+  "devDependencies": {
+    "autocannon": "^8.0.0"
+  }
 }
