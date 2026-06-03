@@ -85,6 +85,64 @@ curl http://localhost:3000/health
 
 检查 API 与 Redis 状态。
 
+## API 压力测试
+
+项目提供了 `scripts/demo.js`，用于压测 `POST /products/stock-in` 接口。脚本基于 `autocannon` 发送请求，压测结束后会自动查询 Redis Stream、死信队列、pending 和 consumer group 状态，并把结果保存到 `reports/load-test-*.json`。
+
+先确保 Redis、API 和 Worker 已启动：
+
+```bash
+docker compose up --build
+```
+
+运行默认压测，默认 `20` 个并发连接，持续 `30` 秒，使用固定 SKU：
+
+```bash
+npm run demo
+```
+
+自定义并发连接数和持续时间：
+
+```bash
+npm run demo -- 300 60
+```
+
+上面的命令表示使用 `300` 个并发连接，持续压测 `60` 秒。
+
+使用随机 SKU，避免所有请求都写同一个商品 key：
+
+```bash
+npm run demo -- 300 60 random
+```
+
+使用固定 SKU，适合验证同一个商品高并发入库时库存是否准确：
+
+```bash
+npm run demo -- 300 60 fixed
+```
+
+脚本参数：
+
+- 第 1 个参数：并发连接数，默认 `20`。
+- 第 2 个参数：持续时间，单位秒，默认 `30`。
+- 第 3 个参数：请求模式，支持 `fixed` 和 `random`，默认 `fixed`。
+
+脚本输出和报告中的常用字段：
+
+- `requests.average`：平均每秒完成请求数。
+- `latency.p99`：99% 请求的响应时间。
+- `errors` / `timeouts` / `non2xx`：错误、超时、非 2xx 响应数量。
+- `redis.streamLength`：邮件通知 Stream 当前保存的消息数量。
+- `redis.deadLetterLength`：死信队列长度。
+- `redis.pending`：已被 Worker 读取但尚未确认的消息数量。
+- `redis.groupInfo`：消费者组状态，重点关注 `lag` 和 `pending`。
+
+压测前如果想清空 Redis 测试数据，可以执行：
+
+```bash
+docker exec -it distributedemailservice-redis-1 redis-cli FLUSHDB
+```
+
 ## Worker 压力测试
 
 项目提供了 `scripts/loadTestWorkers.js`，用于测试不同 Worker 数量下的 Redis Stream 消费能力。脚本会为每组 Worker 创建独立的测试 Stream 和 consumer group，先批量写入邮件任务，再启动指定数量的 Worker 消费，最后输出吞吐量并生成 JSON 报告。
