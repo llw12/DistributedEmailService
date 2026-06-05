@@ -1,0 +1,103 @@
+name: CI
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+jobs:
+  node-ci:
+    name: Node.js CI
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    services:
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
+
+    env:
+      PORT: 3000
+      REDIS_URL: redis://localhost:6379
+      MAIL_STREAM: mail:notifications:ci
+      MAIL_GROUP: email-workers-ci
+      MAIL_FROM: no-reply@example.com
+      SMTP_HOST: ""
+      SMTP_PORT: 587
+      SMTP_SECURE: false
+      SMTP_USER: ""
+      SMTP_PASS: ""
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Check JavaScript syntax
+        run: |
+          find src scripts -name "*.js" -print0 | xargs -0 -n 1 node --check
+
+      - name: Start API server
+        run: |
+          nohup npm start > api.log 2>&1 &
+          echo $! > api.pid
+
+          for i in {1..30}; do
+            if curl -fsS http://localhost:3000/health; then
+              exit 0
+            fi
+            sleep 1
+          done
+
+          echo "API did not become healthy in time"
+          cat api.log
+          exit 1
+
+      - name: Run API integration test
+        run: |
+          curl -fsS -X POST http://localhost:3000/products/stock-in \
+            -H "Content-Type: application/json" \
+            -d '{"sku":"CI-SKU-001","name":"CI Product","quantity":5,"notifyEmails":["ops@example.com"]}' \
+            | tee stock-in-response.json
+
+          curl -fsS http://localhost:3000/products/CI-SKU-001 \
+            | tee product-response.json
+
+          node -e "const fs=require('fs'); const product=JSON.parse(fs.readFileSync('product-response.json','utf8')); if(product.sku !== 'CI-SKU-001' || product.quantity !== 5) process.exit(1);"
+
+      - name: Run worker smoke test
+        run: npm run load:test -- --messages 50 --workers 1,2 --timeout-ms 30000 --no-report
+
+      - name: Show API logs on failure
+        if: failure()
+        run: |
+          if [ -f api.log ]; then
+            cat api.log
+          fi
+
+      - name: Stop API server
+        if: always()
+        run: |
+          if [ -f api.pid ]; then
+            kill "$(cat api.pid)" || true
+          fi
